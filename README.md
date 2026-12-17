@@ -59,6 +59,15 @@ A pinned header that persists across all tabs, showing the most important contex
 ### Export
 Generate a self-contained HTML diagnostic report from any loaded log bundle — includes Case Summary, all findings with severity, device info, enrollment state, network interfaces, EPDLP/SD-WAN/DEM sections, and the log file inventory.
 
+### AI Analysis (optional)
+The AI Analysis tab can send a bounded subset of findings and recent log lines to GitHub Models for a summary and root-cause analysis.
+
+- Configure the OpenAI-compatible GitHub Models endpoint and model name in the tab.
+- Enter a GitHub Models/PAT token for the request. The token is held only in the current page and is never written to browser storage or the repository.
+- Endpoint and model names are stored in browser `localStorage`; credentials are not.
+- The default endpoint is `https://models.github.ai/inference/chat/completions`, and the default model is `openai/gpt-4o-mini`. These are assumptions: GitHub Models availability and model identifiers can vary by account and region.
+- Analysis is opt-in. It does not run when the ZIP is loaded, and no log data is transmitted until Analyze logs is clicked.
+
 ---
 
 ## Repository Structure

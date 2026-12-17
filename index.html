@@ -1023,6 +1023,7 @@ body {
   <div class="tab" data-tab="npa">🔒 NPA</div>
   <div class="tab" data-tab="epdlp">🛡️ EPDLP <span class="tab-badge info" id="tab-epdlp-count" style="display:none">0</span></div>
   <div class="tab" data-tab="aidiscovery">🤖 AI Discovery</div>
+  <div class="tab" data-tab="aianalysis">✨ AI Analysis</div>
   <div class="tab" data-tab="flowpath">⚡ Flow Path</div>
   <div class="tab" data-tab="timeline">📈 Timeline</div>
   <div class="tab" data-tab="pcap">🔬 PCAP <span class="tab-badge info" id="tab-pcap-count" style="display:none">0</span></div>
@@ -1166,6 +1167,36 @@ body {
   <!-- AI Discovery -->
   <div class="tab-panel" id="panel-aidiscovery">
     <div style="flex:1;overflow-y:auto;padding:16px" id="aidiscovery-content"></div>
+  </div>
+
+  <!-- AI Analysis -->
+  <div class="tab-panel" id="panel-aianalysis">
+    <div style="flex:1;overflow-y:auto;padding:16px" id="aianalysis-content">
+      <div style="max-width:860px;margin:0 auto">
+        <div style="border:1px solid var(--border);border-radius:8px;padding:16px;background:var(--bg1)">
+          <h3 style="margin:0 0 8px">GitHub Models analysis</h3>
+          <p style="margin:0 0 14px;color:var(--muted);font-size:12px">
+            Generates a log summary and root-cause analysis. This sends a bounded subset of findings and recent log lines to the configured GitHub Models endpoint only when you click Analyze.
+          </p>
+          <div style="display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr);gap:10px">
+            <label style="font-size:12px;color:var(--muted)">Endpoint
+              <input id="ai-endpoint" class="search-box" style="width:100%;margin-top:5px" value="https://models.github.ai/inference/chat/completions">
+            </label>
+            <label style="font-size:12px;color:var(--muted)">Model
+              <input id="ai-model" class="search-box" style="width:100%;margin-top:5px" value="openai/gpt-4o-mini">
+            </label>
+          </div>
+          <label style="display:block;font-size:12px;color:var(--muted);margin-top:10px">GitHub Models token
+            <input id="ai-token" type="password" autocomplete="off" class="search-box" style="width:100%;margin-top:5px" placeholder="Paste a fine-grained PAT; not stored">
+          </label>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
+            <button id="ai-run-btn" class="upload-btn" onclick="runAiAnalysis()">Analyze logs</button>
+            <span id="ai-status" style="font-size:12px;color:var(--muted)">Requires GitHub Models access.</span>
+          </div>
+        </div>
+        <div id="ai-results" style="margin-top:14px"></div>
+      </div>
+    </div>
   </div>
 
   <!-- Flow Path -->
@@ -1377,6 +1408,106 @@ const state = {
   pcaps: {},          // filename -> ArrayBuffer for .pcap/.pcapng files
   epdlpEvents: null,  // [{ts, uuid, result, action, rule, isFallback, activityType, srcFile, processName, username}]
 };
+
+// ─── GitHub Models AI Integration ───────────────────────────────────────────
+// AI_TESTABLE_START
+function aiNormalizeJsonContent(content) {
+  if (typeof content !== 'string') throw new Error('GitHub Models returned no text content.');
+  let text = content.trim();
+  if (text.startsWith('```')) {
+    text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  }
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) text = text.slice(start, end + 1);
+  return text;
+}
+
+function aiParseResponse(content) {
+  const parsed = JSON.parse(aiNormalizeJsonContent(content));
+  return {
+    summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+    likelyRootCause: typeof parsed.likelyRootCause === 'string' ? parsed.likelyRootCause : '',
+    confidence: typeof parsed.confidence === 'string' ? parsed.confidence : 'unknown',
+    contributingFactors: Array.isArray(parsed.contributingFactors) ? parsed.contributingFactors.map(String) : [],
+    evidence: Array.isArray(parsed.evidence) ? parsed.evidence.map(String) : [],
+    nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps.map(String) : []
+  };
+}
+
+function aiBuildLogPayload(state, detectedFindings, maxFindings = 25, maxLines = 120) {
+  const findings = (detectedFindings || []).slice(0, maxFindings).map(f => ({
+    severity: f.severity,
+    category: f.category,
+    title: f.title,
+    description: f.desc,
+    recommendation: f.recommend,
+    evidence: (f.examples || []).slice(0, 4).map(e => typeof e === 'string' ? e : (e.raw || e.msg || '')).filter(Boolean)
+  }));
+  const rows = Object.entries(state.parsedLogs || {})
+    .flatMap(([file, logs]) => (logs || []).slice(-maxLines).map(row => ({
+      file,
+      ts: row.ts,
+      level: row.level,
+      source: row.source,
+      component: row.component,
+      message: row.msg || row.raw || ''
+    })));
+  return {
+    device: state.sysinfo || {},
+    logTimeRange: state.logTimeRange || null,
+    fileCount: Object.keys(state.files || {}).length,
+    lineCount: rows.length,
+    findings,
+    recentLogRows: rows.slice(-maxLines)
+  };
+}
+
+function aiBuildMessages(payload) {
+  return [
+    {
+      role: 'system',
+      content: 'You are a Netskope Client diagnostics assistant. Analyze only the supplied findings and log data. Clearly distinguish evidence from inference. Never claim a root cause is confirmed when evidence is incomplete. Return valid JSON only.'
+    },
+    {
+      role: 'user',
+      content: [
+        'Summarize the log bundle and perform root-cause analysis.',
+        'Use this JSON schema: {"summary":"...","likelyRootCause":"...","confidence":"high|medium|low|unknown","contributingFactors":["..."],"evidence":["..."],"nextSteps":["..."]}',
+        'Do not invent devices, users, errors, timestamps, or fixes not supported by the data.',
+        JSON.stringify(payload)
+      ].join('\n')
+    }
+  ];
+}
+
+async function aiRequestGithubModels(config, payload, fetchImpl) {
+  if (!config.token) throw new Error('A GitHub Models token is required.');
+  if (!config.endpoint) throw new Error('A GitHub Models endpoint is required.');
+  if (!config.model) throw new Error('A GitHub Models model name is required.');
+  const response = await (fetchImpl || fetch)(config.endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + config.token
+    },
+    body: JSON.stringify({
+      model: config.model,
+      messages: aiBuildMessages(payload),
+      temperature: 0.2,
+      max_tokens: 1200,
+      response_format: { type: 'json_object' }
+    })
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error('GitHub Models request failed (' + response.status + '): ' + (text || response.statusText));
+  }
+  const json = await response.json();
+  const content = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+  return aiParseResponse(content);
+}
+// AI_TESTABLE_END
 
 const ROW_H = 20;
 let scrollRaf = null;
@@ -2172,6 +2303,7 @@ function renderAll() {
   renderFlowPath();
   renderNPA();
   renderAiDiscovery();
+  aiLoadConfig();
   cfUpdateBadge();
   populateFileSelect();
   // Sync All Files UI state (defaulted to true in reset)
@@ -8712,6 +8844,77 @@ function setActiveTab(tab) {
   if (tab === 'epdlp') setTimeout(renderEpdlpTab, 0);
 }
 
+function aiLoadConfig() {
+  const endpoint = document.getElementById('ai-endpoint');
+  const model = document.getElementById('ai-model');
+  if (endpoint) endpoint.value = localStorage.getItem('githubModelsEndpoint') || 'https://models.github.ai/inference/chat/completions';
+  if (model) model.value = localStorage.getItem('githubModelsModel') || 'openai/gpt-4o-mini';
+}
+
+function aiRenderList(items) {
+  const values = Array.isArray(items) ? items : [];
+  if (!values.length) return '<span style="color:var(--muted)">None identified</span>';
+  return '<ul style="margin:6px 0 0;padding-left:18px">' + values.map(v => '<li style="margin:5px 0">' + esc(String(v)) + '</li>').join('') + '</ul>';
+}
+
+async function runAiAnalysis() {
+  const endpointEl = document.getElementById('ai-endpoint');
+  const modelEl = document.getElementById('ai-model');
+  const tokenEl = document.getElementById('ai-token');
+  const statusEl = document.getElementById('ai-status');
+  const resultsEl = document.getElementById('ai-results');
+  const button = document.getElementById('ai-run-btn');
+  if (!endpointEl || !modelEl || !tokenEl || !statusEl || !resultsEl) return;
+
+  const endpoint = endpointEl.value.trim();
+  const model = modelEl.value.trim();
+  const token = tokenEl.value.trim();
+  localStorage.setItem('githubModelsEndpoint', endpoint);
+  localStorage.setItem('githubModelsModel', model);
+  if (!token) {
+    statusEl.style.color = 'var(--error)';
+    statusEl.textContent = 'Enter a GitHub Models token.';
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = 'Analyzing…';
+  statusEl.style.color = 'var(--muted)';
+  statusEl.textContent = 'Sending a bounded data subset to GitHub Models…';
+  resultsEl.innerHTML = '';
+  try {
+    const findings = _detectedFindings.length ? _detectedFindings : detectFindings();
+    const payload = aiBuildLogPayload(state, findings);
+    const result = await aiRequestGithubModels({ endpoint, model, token }, payload);
+    statusEl.style.color = 'var(--success)';
+    statusEl.textContent = 'Analysis complete';
+    const confidenceColor = result.confidence === 'high' ? 'var(--success)' :
+      result.confidence === 'medium' ? 'var(--warning)' : 'var(--muted)';
+    resultsEl.innerHTML = `
+      <div style="border:1px solid var(--border);border-radius:8px;padding:16px;background:var(--bg1)">
+        <div style="display:flex;justify-content:space-between;gap:12px;align-items:start">
+          <h3 style="margin:0">Summary</h3>
+          <span style="font-size:11px;border:1px solid var(--border);border-radius:12px;padding:3px 8px;color:${confidenceColor}">
+            Confidence: ${esc(result.confidence)}
+          </span>
+        </div>
+        <p style="line-height:1.65">${esc(result.summary || 'No summary returned.')}</p>
+        <h3>Likely root cause</h3>
+        <p style="line-height:1.65">${esc(result.likelyRootCause || 'No root cause identified.')}</p>
+        <h3>Contributing factors</h3>${aiRenderList(result.contributingFactors)}
+        <h3>Evidence</h3>${aiRenderList(result.evidence)}
+        <h3>Next steps</h3>${aiRenderList(result.nextSteps)}
+      </div>`;
+  } catch (err) {
+    statusEl.style.color = 'var(--error)';
+    statusEl.textContent = 'Analysis failed';
+    resultsEl.innerHTML = '<div style="border:1px solid var(--error);border-radius:8px;padding:12px;color:var(--error)">' + esc(err.message || String(err)) + '</div>';
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Analyze logs';
+  }
+}
+
 function toggleBetaTabs(enabled) {
   localStorage.setItem('betaEnabled', enabled);
   document.querySelectorAll('[data-beta="true"]').forEach(el => {
@@ -9446,6 +9649,12 @@ function clearData() {
   document.getElementById('btn-clear').style.display = 'none';
   document.getElementById('btn-export').style.display = 'none';
   document.getElementById('header-sub').textContent = 'Drop a Netskope diagnostic ZIP to begin';
+  const aiToken = document.getElementById('ai-token');
+  if (aiToken) aiToken.value = '';
+  const aiResults = document.getElementById('ai-results');
+  if (aiResults) aiResults.innerHTML = '';
+  const aiStatus = document.getElementById('ai-status');
+  if (aiStatus) aiStatus.textContent = 'Requires GitHub Models access.';
 }
 
 // ─── Export Report ────────────────────────────────────────────────────────────
