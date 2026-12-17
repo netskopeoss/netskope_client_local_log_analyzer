@@ -1,0 +1,7 @@
+{
+  "name": "netskope-client-local-log-analyzer",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
