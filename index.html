@@ -9442,6 +9442,7 @@ function clearData() {
 
   document.getElementById('drop-zone').style.display = 'flex';
   document.getElementById('tabs').style.display = 'none';
+  document.querySelectorAll('.tab-panel.active').forEach(p => p.classList.remove('active'));
   document.getElementById('device-bar').style.display = 'none';
   document.getElementById('btn-clear').style.display = 'none';
   document.getElementById('btn-export').style.display = 'none';
