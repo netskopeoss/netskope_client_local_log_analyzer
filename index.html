@@ -576,7 +576,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, .tab:focus-visi
   border-left: 3px solid var(--border);
   border-radius: 10px;
   padding: 16px;
-  transition: opacity 0.2s, box-shadow 0.15s;
+  transition: opacity 0.42s ease, transform 0.42s ease, height 0.42s ease,
+              padding 0.42s ease, margin-bottom 0.42s ease, border-width 0.42s ease,
+              box-shadow 0.15s ease;
 }
 .finding-card:hover { background:var(--bg3); }
 .finding-card.severity-high    { border-left-color: var(--error); }
@@ -585,6 +587,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, .tab:focus-visi
 .finding-card.severity-low     { border-left-color: var(--debug); }
 .finding-card.severity-info    { border-left-color: var(--primary); }
 .finding-card.reviewed         { opacity: 0.7; }
+.finding-card.review-confirming { opacity: 1; border-left-color: var(--success); box-shadow: 0 0 0 1px rgba(120,220,160,.35); }
+.finding-card.review-collapsing {
+  opacity: 0; transform: translateX(12px) scale(0.98); height: 0 !important;
+  padding-top: 0; padding-bottom: 0; margin-bottom: -10px;
+  border-top-width: 0; border-bottom-width: 0;
+  pointer-events: none;
+}
 
 /* ── Bundle Health strip ── */
 .bh-strip { font-size:11px; margin-bottom:10px; }
@@ -5505,6 +5514,10 @@ function downloadReport() {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+const FINDING_REVIEW_HELP = 'Mark this finding as reviewed. It confirms, then leaves the active list. Turn on Show reviewed to see it again.';
+const FINDING_RESTORE_HELP = 'Return this finding to the active list.';
+const SHOW_REVIEWED_HELP = 'Include reviewed findings in the list. Click Restore on a card to return it to the active list.';
+
 function renderFindings() {
   _findingsCat = new Set();
   _findingsSev = new Set();
@@ -5575,9 +5588,9 @@ function renderFindings() {
         <input id="findings-search" class="search-box" placeholder="🔍 Filter…"
           oninput="findingsApplyFilters()"
           style="width:160px;font-size:11px;padding:3px 8px">
-        <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;cursor:pointer">
-          <input type="checkbox" id="findings-hide-reviewed" onchange="findingsApplyFilters()">
-          Hide reviewed
+        <label title="${SHOW_REVIEWED_HELP}" style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;cursor:pointer">
+          <input type="checkbox" id="findings-show-reviewed" title="${SHOW_REVIEWED_HELP}" onchange="findingsApplyFilters()">
+          Show reviewed
         </label>
       </div>
     </div>
@@ -5599,7 +5612,7 @@ function renderSeverityDivider(sev, count) {
   return `<div class="finding-divider" data-sev="${sev}">
     <span style="font-size:14px">${meta.dot}</span>
     <span style="font-size:12px;font-weight:700;color:${meta.color};text-transform:uppercase;letter-spacing:.07em">${meta.label}</span>
-    <span style="font-size:11px;color:var(--muted)">${count} finding${count !== 1 ? 's' : ''}</span>
+    <span class="finding-divider-count" style="font-size:11px;color:var(--muted)">${count} finding${count !== 1 ? 's' : ''}</span>
     <div class="finding-divider-line"></div>
   </div>`;
 }
@@ -5675,8 +5688,8 @@ function renderFindingCard(d) {
       <div class="fc-header-actions">
         <button class="fc-expand-btn" id="fc-exp-btn-${d.id}" aria-expanded="false" aria-controls="fc-body-${d.id}" onclick="toggleFindingExpand('${d.id}',this)">▾ More</button>
         <button class="fc-dismiss-btn" onclick="copyFindingToCase('${d.id}',this)" title="Copy finding as case note (Markdown)">📋 Copy</button>
-        <button class="fc-dismiss-btn${dismissed ? ' reviewed' : ''}"
-          onclick="dismissFinding('${d.id}')" title="${dismissed ? 'Restore' : 'Mark reviewed'}">
+        <button type="button" class="fc-dismiss-btn${dismissed ? ' reviewed' : ''}"
+          data-finding-review title="${dismissed ? FINDING_RESTORE_HELP : FINDING_REVIEW_HELP}">
           ${dismissed ? '↺ Restore' : '✓ Reviewed'}
         </button>
       </div>
@@ -5869,31 +5882,79 @@ function toggleFindingExamples(id, btn) {
   btn.textContent = `${open ? '▾' : '▴'} Evidence${n ? ` (${n} line${n > 1 ? 's' : ''})` : ''}`;
 }
 
-function dismissFinding(id) {
-  if (state.dismissedIssues.has(id)) state.dismissedIssues.delete(id);
-  else state.dismissedIssues.add(id);
-  // Re-render just this card in place
-  const allLogs = Object.values(state.parsedLogs).flat();
-  const pattern = ISSUE_PATTERNS.find(p => p.id === id);
-  if (!pattern) return;
-  const card = document.getElementById('fc-' + id);
-  if (!card) return;
-  const detected = detectFindings();
-  const d = detected.find(x => x.id === id);
-  if (d) card.outerHTML = renderFindingCard(d);
-  findingsApplyFilters();
+const _reviewHideTimers = new WeakMap();
+const REVIEW_CONFIRM_MS = 350;
+const REVIEW_COLLAPSE_MS = 420;
+
+function cancelReviewTransition(card) {
+  const pending = _reviewHideTimers.get(card);
+  if (pending) {
+    clearTimeout(pending.start);
+    clearTimeout(pending.finish);
+    _reviewHideTimers.delete(card);
+  }
+  card.classList.remove('review-confirming', 'review-collapsing');
+  card.style.height = '';
+  card.style.overflow = '';
 }
 
-function findingsApplyFilters() {
+document.getElementById('findings-content').addEventListener('click', event => {
+  const button = event.target.closest('[data-finding-review]');
+  const card = button?.closest('.finding-card');
+  if (card && event.currentTarget.contains(card)) toggleFindingReview(card, button);
+});
+
+function toggleFindingReview(card, button) {
+  const id = card.dataset.id;
+  const reviewed = !state.dismissedIssues.has(id);
+  if (reviewed) state.dismissedIssues.add(id);
+  else state.dismissedIssues.delete(id);
+
+  cancelReviewTransition(card);
+  card.classList.toggle('reviewed', reviewed);
+  button.classList.toggle('reviewed', reviewed);
+  button.textContent = reviewed ? '↺ Restore' : '✓ Reviewed';
+  button.title = reviewed ? FINDING_RESTORE_HELP : FINDING_REVIEW_HELP;
+
+  const showReviewed = document.getElementById('findings-show-reviewed')?.checked;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reviewed && !showReviewed && !reduceMotion && card.style.display !== 'none') {
+    card.classList.add('review-confirming');
+    const pending = { start: null, finish: null };
+    _reviewHideTimers.set(card, pending);
+    pending.start = setTimeout(() => {
+      if (!card.isConnected || !state.dismissedIssues.has(id)) {
+        cancelReviewTransition(card);
+        return;
+      }
+      card.style.height = `${card.offsetHeight}px`;
+      card.style.overflow = 'hidden';
+      card.offsetHeight; // establish the measured height before transitioning to zero
+      card.classList.add('review-collapsing');
+      pending.finish = setTimeout(() => {
+        if (!card.isConnected || !state.dismissedIssues.has(id)) {
+          cancelReviewTransition(card);
+          return;
+        }
+        findingsApplyFilters(card);
+      }, REVIEW_COLLAPSE_MS);
+    }, REVIEW_CONFIRM_MS);
+  } else {
+    findingsApplyFilters(card);
+  }
+}
+
+function findingsApplyFilters(changedCard = null) {
   const q = (document.getElementById('findings-search')?.value || '').toLowerCase().trim();
-  const hideReviewed = document.getElementById('findings-hide-reviewed')?.checked;
+  const showReviewed = document.getElementById('findings-show-reviewed')?.checked;
 
   // Step 1: show/hide finding cards
-  document.querySelectorAll('.finding-card').forEach(c => {
+  (changedCard ? [changedCard] : document.querySelectorAll('.finding-card')).forEach(c => {
+    cancelReviewTransition(c);
     const matchQ   = !q || c.dataset.text?.includes(q);
     const matchCat = _findingsCat.size === 0 || _findingsCat.has(c.dataset.cat);
     const matchSev = _findingsSev.size === 0 || _findingsSev.has(c.dataset.sev);
-    const hidden   = hideReviewed && c.classList.contains('reviewed');
+    const hidden   = !showReviewed && c.classList.contains('reviewed');
     c.style.display = (matchQ && matchCat && matchSev && !hidden) ? '' : 'none';
   });
 
@@ -5943,10 +6004,10 @@ function findingsApplyFilters() {
 
   // Step 5: hide severity dividers when all cards in that group are hidden
   document.querySelectorAll('.finding-divider').forEach(div => {
-    const visible = document.querySelector(
-      `.finding-card[data-sev="${div.dataset.sev}"]:not([style*="display: none"]):not([style*="display:none"])`
-    );
-    div.style.display = visible ? '' : 'none';
+    const count = sevCounts[div.dataset.sev] || 0;
+    div.style.display = count ? '' : 'none';
+    const countEl = div.querySelector('.finding-divider-count');
+    if (countEl) countEl.textContent = `${count} finding${count !== 1 ? 's' : ''}`;
   });
 }
 
