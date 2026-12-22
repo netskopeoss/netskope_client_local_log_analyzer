@@ -572,6 +572,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, .tab:focus-visi
 }
 .finding-card {
   background: var(--bg2);
+  cursor: pointer;
   border: 1px solid var(--border);
   border-left: 3px solid var(--border);
   border-radius: 10px;
@@ -5899,9 +5900,17 @@ function cancelReviewTransition(card) {
 }
 
 document.getElementById('findings-content').addEventListener('click', event => {
-  const button = event.target.closest('[data-finding-review]');
-  const card = button?.closest('.finding-card');
-  if (card && event.currentTarget.contains(card)) toggleFindingReview(card, button);
+  const card = event.target.closest('.finding-card');
+  if (!card || !event.currentTarget.contains(card)) return;
+
+  const reviewButton = event.target.closest('[data-finding-review]');
+  if (reviewButton) {
+    toggleFindingReview(card, reviewButton);
+    return;
+  }
+  if (event.target.closest('button, a, input, select, textarea, label, summary, [role="button"], [contenteditable="true"]')) return;
+
+  toggleFindingExpand(card.dataset.id, card.querySelector('.fc-expand-btn'));
 });
 
 function toggleFindingReview(card, button) {
