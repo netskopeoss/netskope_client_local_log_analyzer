@@ -3277,7 +3277,7 @@ const ISSUE_PATTERNS = [
     },
     desc: 'PCCv2 (Printer Content Control v2, R130+) redirects browser print jobs to "Microsoft Print to PDF" first for DLP evaluation, then releases the print. Users see an unexpected "Save as PDF" dialog. If the DLP result is Allow but the physical print never follows, this redirect path is the cause.',
     recommend: 'This is expected PCCv2 behavior for browser print DLP. If prints do not complete after the PDF step, verify the PCCv2 handler is releasing the job correctly. Check for interactions with custom printer policies. Upgrade to R139+ for print flow improvements.',
-    source: '260707-RCA for ENG-964497',
+    source: 'Field analysis',
   },
   {
     id: 'epdlp-dll-inject-fail', category: 'epdlp',
@@ -3853,12 +3853,12 @@ const ISSUE_PATTERNS = [
       if (!enabled) return false;
       return 'enablePerUserConfig = true in nsuserconfig.json';
     },
-    desc: 'This device runs in per-user (multi-user) mode — each OS user gets their own Netskope enrollment and configuration. Known limitation (NPLAN-112): when a new OS user logs in, nssteeringconfig.json is overwritten with that user\'s policy, replacing the previous user\'s steering config mid-session.',
+    desc: 'This device runs in per-user (multi-user) mode — each OS user gets their own Netskope enrollment and configuration. When a new OS user logs in, nssteeringconfig.json may be overwritten with that user\'s policy, replacing the previous user\'s steering config mid-session.',
     recommend: 'When investigating policy inconsistencies on shared or VDI devices, check whether a different OS user logged in between the incident and log capture. The active steering config reflects the last user to authenticate, not necessarily the affected user.',
   },
   {
     id: 'multi-user-overwrite', category: 'config',
-    title: 'Multi-User Steering Config Overwrite — Multiple Users Detected (ENG-827309)',
+    title: 'Multi-User Steering Config Overwrite — Multiple Users Detected',
     severity: 'high', icon: '👥',
     match: () => false,
     matchState: s => {
@@ -3876,8 +3876,8 @@ const ISSUE_PATTERNS = [
       if (emails.size < 2) return false;
       return `Per-user mode active — ${emails.size} distinct user identities found in logs: ${[...emails].join(', ')}. nssteeringconfig.json was overwritten each time a new user authenticated.`;
     },
-    desc: 'Per-user mode is enabled AND multiple distinct user identities were found in the logs, confirming that more than one OS user authenticated during the captured session. Each login overwrites nssteeringconfig.json with the incoming user\'s policy — traffic between sessions may have been steered under the wrong policy. This is the root cause of ENG-827309.',
-    recommend: 'Capture separate log bundles per user session rather than a combined bundle. Ensure the log was collected in the affected user\'s active session. Reference NPLAN-112 when engaging Netskope support.',
+    desc: 'Per-user mode is enabled AND multiple distinct user identities were found in the logs, confirming that more than one OS user authenticated during the captured session. Each login overwrites nssteeringconfig.json with the incoming user\'s policy — traffic between sessions may have been steered under the wrong policy.',
+    recommend: 'Capture separate log bundles per user session rather than a combined bundle. Ensure the log was collected in the affected user\'s active session.',
   },
 
   // ── Bypass inventory checks ───────────────────────────────────────────────
@@ -4011,7 +4011,7 @@ const ISSUE_PATTERNS = [
     },
     desc: 'The BWAN config file (nsbwanconfig.json) exists on this device but contains no enrollment URL. Without the enrollment URL, the BWAN client cannot initiate enrollment, fetch its config, or establish any tunnel. This typically means the BWAN feature flag was not enabled in the Netskope tenant (URSA) or the config has not yet been pushed to the device.',
     recommend: 'In the Netskope admin console, verify that Endpoint SD-WAN is enabled for this tenant and that the device is in a group targeted by an SD-WAN policy. Trigger a manual config refresh via the NS Client tray or wait for the next scheduled pull (typically every 5 minutes). If the URL is still missing after a refresh, open a case with Netskope support referencing the tenant enrollment URL.',
-    source: 'Debugging ENG-775594',
+    source: 'Field analysis',
   },
   {
     id: 'bwan-not-steered', category: 'sdwan',
@@ -4218,7 +4218,7 @@ const ISSUE_PATTERNS = [
   },
   {
     id: 'bwan-saml-proxy-failure', category: 'sdwan',
-    title: 'BWAN SAML Auth Failing with Forward Proxy (ENG-495265)',
+    title: 'BWAN SAML Auth Failing with Forward Proxy',
     severity: 'warning', icon: '🔄',
     match: () => false,
     matchState: s => {
@@ -4230,11 +4230,11 @@ const ISSUE_PATTERNS = [
       const proxyIndicator = rows.some(r => /forward.*proxy|proxy.*forward|user.*authentication.*domain/i.test(r.msg))
         || /forwardproxy|forward_proxy/i.test(s.files?.['nsconfig.json'] || '');
       if (!proxyIndicator) return false;
-      return `${samlFails.length} SAML auth failure(s) with forward proxy indicator — matches ENG-495265`;
+      return `${samlFails.length} SAML auth failure(s) with forward proxy indicator`;
     },
-    desc: 'SAML authentication is failing in conjunction with a forward proxy or "User Authentication Domain" setting. This is tracked as ENG-495265 — the BWAN SAML flow does not properly handle authentication challenges when a forward proxy is in the path.',
-    recommend: 'Reference ENG-495265 when opening a support case. Bypass the forward proxy for BWAN authentication endpoints. If using Netskope as the proxy, ensure the BWAN auth URL is in the certificate-pinned bypass list.',
-    source: 'TD Bank 2026-07-01 — ENG-495265',
+    desc: 'SAML authentication is failing in conjunction with a forward proxy or "User Authentication Domain" setting. The BWAN SAML flow does not properly handle authentication challenges when a forward proxy is in the path.',
+    recommend: 'Bypass the forward proxy for BWAN authentication endpoints. If using Netskope as the proxy, ensure the BWAN auth URL is in the certificate-pinned bypass list.',
+    source: 'Field analysis',
   },
 
   // ── BWAN: Config & State ──────────────────────────────────────────────────
@@ -4534,8 +4534,8 @@ const ISSUE_PATTERNS = [
       return `AI Discovery process path corruption: ${parts.join('; ')} — CJK or multi-byte Unicode in executable paths is lost under ANSI codepage conversion`;
     },
     desc: 'Process executable paths containing CJK or multi-byte Unicode characters are corrupted or truncated to "??" in AI Discovery logs. Caused by Windows ANSI codepage conversion loss in the GEF process scanning module when the system locale is non-English. Affects AI agent detection accuracy for processes installed in localized paths.',
-    recommend: 'Upgrade to client R142+ which enables wide-character (UTF-8) process path extraction, eliminating the ANSI conversion step. As a workaround, install AI-discovered applications to ASCII-only paths. Reference ENG-1329460.',
-    source: 'AI Discovery — ENG-1329460',
+    recommend: 'Upgrade to client R142+ which enables wide-character (UTF-8) process path extraction, eliminating the ANSI conversion step. As a workaround, install AI-discovered applications to ASCII-only paths.',
+    source: 'AI Discovery analysis',
   },
 
   // ── R141 regression / new behavior checks ────────────────────────────────
@@ -4595,11 +4595,11 @@ const ISSUE_PATTERNS = [
         }
       }
       if (!found) return false;
-      return `${found} pre-logon TLS handshake close-notify sequence(s) — pre-logon tunnel established then immediately terminated (ENG-1332052)`;
+      return `${found} pre-logon TLS handshake close-notify sequence(s) — pre-logon tunnel established then immediately terminated`;
     },
     desc: 'Pre-logon tunnel established a TLS handshake with NPA gateway but closed immediately with a close notify alert or errored state. Root cause: device certificate missing from LocalMachine\\My, intermediate CA missing from tenant cert bundle, or CRL lookup failing.',
     recommend: 'Verify device certificate in Cert:\\LocalMachine\\My, validate intermediate and root CA chain in tenant NPA settings, verify CRL endpoint reachability from the endpoint.',
-    source: 'ENG-1332052',
+    source: 'Field analysis',
   },
   {
     id: 'npa-prelogon-disable-desync', category: 'npa',
@@ -4614,11 +4614,11 @@ const ISSUE_PATTERNS = [
         .flatMap(([, r]) => r);
       const hits = rows.filter(r => /Attempting pre.?logon tunnel connection|prelogon_helper.*Retry|poll timed out: no connection/i.test(r.msg));
       if (!hits.length) return false;
-      return `pre-logon disabled in nsconfig.json (prelogin_enabled=0) but ${hits.length} pre-logon reconnect attempt(s) found — service restart required (ENG-1331095)`;
+      return `pre-logon disabled in nsconfig.json (prelogin_enabled=0) but ${hits.length} pre-logon reconnect attempt(s) found — service restart required`;
     },
     desc: 'Tenant configuration has disabled pre-logon (prelogin_enabled=0), but the client daemon continues reconnecting to the pre-logon tunnel. Agent service caches pre-logon state until fully restarted.',
     recommend: 'Restart the Netskope Client service (stAgentSvc) or reboot the endpoint to clear cached pre-logon worker threads.',
-    source: 'ENG-1331095',
+    source: 'Field analysis',
   },
   {
     id: 'npa-peruser-unenrolled-bypass', category: 'npa',
@@ -4626,8 +4626,8 @@ const ISSUE_PATTERNS = [
     severity: 'high', icon: '👤',
     match: r => /Per-user mode enabled.*session switch.*unregistered session|no active tunnel for session ID/i.test(r.msg),
     desc: 'In multi-user or VDI environments, a new Windows user session starts and attempts NPA egress before per-user enrollment handshake completes. Traffic is dropped or bypassed during the timing gap.',
-    recommend: 'Check VDI per-user config flags in Client Configuration. Verify IdP session persistence across fast user switching. Reference ENG-1329649.',
-    source: 'ENG-1329649',
+    recommend: 'Check VDI per-user config flags in Client Configuration. Verify IdP session persistence across fast user switching.',
+    source: 'Field analysis',
   },
   {
     id: 'bwan-binary-not-found', category: 'sdwan',
@@ -4652,14 +4652,14 @@ const ISSUE_PATTERNS = [
         if (isNaN(t0)) continue;
         const t2 = new Date(hits[i + 2].ts).getTime();
         if (!isNaN(t2) && t2 - t0 <= 600000) {
-          return `${hits.length} admin disable/enable event(s), 3+ within 10 minutes — client flapping between Admin Disabled and Enabled states (ENG-1330253)`;
+          return `${hits.length} admin disable/enable event(s), 3+ within 10 minutes — client flapping between Admin Disabled and Enabled states`;
         }
       }
       return false;
     },
     desc: 'The client is rapidly toggling between Admin Disabled and Admin Enabled states. Caused by conflicting group/OU assignments or race condition during rapid policy sync.',
-    recommend: 'Inspect OU group assignment priority in Netskope tenant console. Force client config refresh with `nsdiag -u`. References: ENG-1330253, ENG-1329882.',
-    source: 'ENG-1330253, ENG-1329882',
+    recommend: 'Inspect OU group assignment priority in Netskope tenant console. Force client config refresh with `nsdiag -u`.',
+    source: 'Field analysis',
   },
   {
     id: 'dynamic-steering-mode-stuck', category: 'config',
@@ -4667,8 +4667,8 @@ const ISSUE_PATTERNS = [
     severity: 'medium', icon: '🔄',
     match: r => /(?:Dynamic steering on-prem check changed|onpremcheck state switched).*(?:driver maintaining prior state|tunnel reconnect skipped)/i.test(r.msg),
     desc: 'On-premises detection changes during pre-logon but the network filter driver remains locked to the prior steering profile. Pre-logon SYSTEM context prevents route table re-binding.',
-    recommend: 'Verify on-prem DNS/HTTP probe targets in steering configuration. Confirm probe host is resolvable in pre-logon environment. Reference ENG-1331639.',
-    source: 'ENG-1331639',
+    recommend: 'Verify on-prem DNS/HTTP probe targets in steering configuration. Confirm probe host is resolvable in pre-logon environment.',
+    source: 'Field analysis',
   },
   {
     id: 'stagentsvc-ipc-startup-failure', category: 'config',
@@ -4676,8 +4676,8 @@ const ISSUE_PATTERNS = [
     severity: 'medium', icon: '🔌',
     match: r => /IPC connect failure to stAgentSvc|nsdiag.*Failed to communicate with service|IPC pipe not available in session 0/i.test(r.msg),
     desc: 'Diagnostic tools (nsdiag) fail to establish local IPC pipe communication with stAgentSvc. IPC listener not initialized until user profile loads — Session 0 cannot reach it.',
-    recommend: 'Run nsdiag from an elevated administrator command prompt after user logon, or allow the service startup grace period to complete. Reference ENG-1331092.',
-    source: 'ENG-1331092',
+    recommend: 'Run nsdiag from an elevated administrator command prompt after user logon, or allow the service startup grace period to complete.',
+    source: 'Field analysis',
   },
   {
     id: 'tun-relay-fin-truncation', category: 'tunnel',
@@ -4685,8 +4685,8 @@ const ISSUE_PATTERNS = [
     severity: 'high', icon: '🐧',
     match: r => /sta0.*server closed connection with pending bytes|relay closing socket before downstream flush|partial TLS record delivered on sta0/i.test(r.msg),
     desc: 'On Linux clients, server-initiated FIN causes the local TCP relay (sta0) to close before flushing remaining buffered bytes to the local application. Known issue with third-party VPN portals (e.g. F5 BIG-IP Edge Client).',
-    recommend: 'Add the third-party VPN portal FQDNs to the client bypass list. Upgrade to R142+ which fixes this Linux TUN relay buffer flush defect. References: ENG-1335420, ENG-1335419.',
-    source: 'ENG-1335420, ENG-1335419',
+    recommend: 'Add the third-party VPN portal FQDNs to the client bypass list. Upgrade to R142+ which fixes this Linux TUN relay buffer flush defect.',
+    source: 'Field analysis',
   },
   {
     id: 'explicit-proxy-pac-wildcard-fail', category: 'config',
